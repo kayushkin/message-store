@@ -37,6 +37,7 @@ import (
 	"github.com/kayushkin/message-store/internal/importclient"
 
 	"github.com/kayushkin/llm-bridge/servicesettings"
+	"github.com/kayushkin/message-store/internal/peoplelookup"
 )
 
 const (
@@ -343,20 +344,12 @@ func (run *runner) personOf(handle string) (string, error) {
 	if person, asked := run.people[handle]; asked {
 		return person, nil
 	}
-	var resolution struct {
-		Person struct {
-			ID string `json:"id"`
-		} `json:"person"`
-	}
-	found, err := getJSON(run.peopleStoreURL+"/identities/resolve?"+url.Values{"kind": {"discord"}, "value": {handle}}.Encode(), &resolution)
+	person, _, err := peoplelookup.New(run.peopleStoreURL).Resolve("discord", handle)
 	if err != nil {
 		return "", err
 	}
-	if found && resolution.Person.ID == "" {
-		return "", fmt.Errorf("people-store resolved a Discord account to a person with no id")
-	}
-	run.people[handle] = resolution.Person.ID
-	return resolution.Person.ID, nil
+	run.people[handle] = person.ID
+	return person.ID, nil
 }
 
 // storeCall calls message-store directly, for what the import client does

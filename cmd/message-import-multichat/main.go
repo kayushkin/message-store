@@ -47,6 +47,7 @@ import (
 	"github.com/kayushkin/llm-bridge/servicesettings"
 	messagestore "github.com/kayushkin/message-store"
 	"github.com/kayushkin/message-store/internal/importclient"
+	"github.com/kayushkin/message-store/internal/peoplelookup"
 	"github.com/kayushkin/message-store/internal/photolookup"
 )
 
@@ -113,7 +114,8 @@ func set(values []string) map[string]bool {
 
 var httpClient = &http.Client{Timeout: 5 * time.Minute}
 
-// getJSON reads address into out; found is false on a 404.
+// getJSON reads address into out; found is false on a 404. Only a caller
+// that reads a 404 as an error may use it: a 404 also answers a wrong URL.
 func getJSON(address string, header http.Header, out any) (found bool, err error) {
 	request, err := http.NewRequest(http.MethodGet, address, nil)
 	if err != nil {
@@ -457,30 +459,23 @@ func gather(multichat multichatClient, chosen selection, rooms map[string]room, 
 func (run runner) resolvePeople(rows []loggedMessage, rooms map[string]room) (map[string]string, error) {
 	people := map[string]string{}
 	asked := map[string]bool{}
+	lookup := peoplelookup.New(run.peopleStoreURL)
 	ask := func(matrixUserID string) error {
 		if asked[matrixUserID] {
 			return nil
 		}
 		asked[matrixUserID] = true
-		lookups := []url.Values{{"kind": {"matrix_user"}, "value": {matrixUserID}}}
+		handles := [][2]string{{"matrix_user", matrixUserID}}
 		if match := discordPuppet.FindStringSubmatch(matrixUserID); match != nil {
-			lookups = append(lookups, url.Values{"kind": {"discord"}, "value": {match[1]}})
+			handles = append(handles, [2]string{"discord", match[1]})
 		}
-		for _, lookup := range lookups {
-			var resolution struct {
-				Person struct {
-					ID string `json:"id"`
-				} `json:"person"`
-			}
-			found, err := getJSON(run.peopleStoreURL+"/identities/resolve?"+lookup.Encode(), nil, &resolution)
+		for _, handle := range handles {
+			person, found, err := lookup.Resolve(handle[0], handle[1])
 			if err != nil {
 				return err
 			}
 			if found {
-				if resolution.Person.ID == "" {
-					return fmt.Errorf("people-store resolved a handle to a person with no id")
-				}
-				people[matrixUserID] = resolution.Person.ID
+				people[matrixUserID] = person.ID
 				return nil
 			}
 		}

@@ -7,6 +7,7 @@ import (
 
 	messagestore "github.com/kayushkin/message-store"
 	"github.com/kayushkin/message-store/internal/androidmessages"
+	"github.com/kayushkin/message-store/internal/peoplelookup"
 	"github.com/kayushkin/message-store/internal/residencezones"
 )
 
@@ -56,7 +57,7 @@ func TestSendWritesMessagesCallsAndTheJournalDays(t *testing.T) {
 		},
 	}
 	options := options{selfNumber: "+12025550199", selfName: "Me Self", zones: zones, journalSource: "phone-texts", foldIntoSource: "older-texts",
-		folded: map[string]bool{carol + "/2023-11-14": true}, people: map[string]person{carol: {ID: "person_000012", DisplayName: "Carol"}},
+		folded: map[string]bool{carol + "/2023-11-14": true}, people: map[string]peoplelookup.Person{carol: {ID: "person_000012", DisplayName: "Carol"}},
 		pictures: map[string]string{"abc": "photo_000001"}}
 	sink := &recorder{}
 	counts, err := send(sink, []*androidmessages.Conversation{conversation}, options)

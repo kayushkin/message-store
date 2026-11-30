@@ -48,6 +48,7 @@ import (
 	messagestore "github.com/kayushkin/message-store"
 	"github.com/kayushkin/message-store/internal/androidmessages"
 	"github.com/kayushkin/message-store/internal/importclient"
+	"github.com/kayushkin/message-store/internal/peoplelookup"
 	"github.com/kayushkin/message-store/internal/photolookup"
 	"github.com/kayushkin/message-store/internal/residencezones"
 )
@@ -216,27 +217,16 @@ func othersOf(conversations []*androidmessages.Conversation) []string {
 	return numbers
 }
 
-// person is who a number belongs to in people-store.
-type person struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-}
-
-func (run runner) resolvePeople(numbers []string) (map[string]person, error) {
-	people := map[string]person{}
+func (run runner) resolvePeople(numbers []string) (map[string]peoplelookup.Person, error) {
+	people := map[string]peoplelookup.Person{}
+	lookup := peoplelookup.New(run.peopleStoreURL)
 	for _, number := range numbers {
-		var resolution struct {
-			Person person `json:"person"`
-		}
-		found, err := getJSON(run.peopleStoreURL+"/identities/resolve?"+url.Values{"kind": {"phone"}, "value": {number}}.Encode(), &resolution)
+		person, found, err := lookup.Resolve("phone", number)
 		if err != nil {
 			return nil, err
 		}
 		if found {
-			if resolution.Person.ID == "" {
-				return nil, fmt.Errorf("people-store resolved a number to a person with no id")
-			}
-			people[number] = resolution.Person
+			people[number] = person
 		}
 	}
 	return people, nil
@@ -255,8 +245,15 @@ func (run runner) foldedRefs() (map[string]bool, error) {
 			SourceRef string `json:"source_ref"`
 		}
 		query := url.Values{"source": {run.foldIntoSource}, "include_deleted": {"true"}, "limit": {"500"}, "offset": {fmt.Sprint(offset)}}
-		if _, err := getJSON(run.journalStoreURL+"/entries?"+query.Encode(), &page); err != nil {
+		found, err := getJSON(run.journalStoreURL+"/entries?"+query.Encode(), &page)
+		if err != nil {
 			return nil, err
+		}
+		if !found {
+			// journal-store never answers its list with a 404, so this is a
+			// wrong URL; read as "no entries" it would file every day under
+			// -journal-source.
+			return nil, fmt.Errorf("GET %s/entries answered 404: not journal-store", run.journalStoreURL)
 		}
 		for _, entry := range page {
 			if entry.Source != run.foldIntoSource {
@@ -302,7 +299,7 @@ type options struct {
 	journalSource, foldIntoSource string
 	// folded are the source_refs the -fold-into-source import holds.
 	folded       map[string]bool
-	people       map[string]person
+	people       map[string]peoplelookup.Person
 	contactNames map[string][]string
 	// pictures are photo-store ids by the file's sha256; "" when photo-store
 	// holds none to link.
