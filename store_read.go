@@ -57,12 +57,28 @@ func scanMessage(rows interface{ Scan(...any) error }) (Message, int64, error) {
 	return message, seq, nil
 }
 
+// pageLimit is the number of rows a list returns: requested, or defaultRows
+// when the caller sent none. A limit above maximumRows is an error that names
+// the maximum, never a quiet cap: a caller that pages until a short page would
+// read a capped page as the last one and stop with rows unread.
+func pageLimit(requested, defaultRows, maximumRows int) (int, error) {
+	if requested <= 0 {
+		return defaultRows, nil
+	}
+	if requested > maximumRows {
+		return 0, fmt.Errorf("%w: limit must be at most %d, got %d", ErrInvalid, maximumRows, requested)
+	}
+	return requested, nil
+}
+
 // ListMessages answers GET /messages: messages in time order, paged by a
 // cursor of the last row's time and seq.
 func (s *Store) ListMessages(filter MessageFilter) (MessagePage, error) {
-	if filter.Limit <= 0 || filter.Limit > 5000 {
-		filter.Limit = 500
+	limit, err := pageLimit(filter.Limit, 500, 5000)
+	if err != nil {
+		return MessagePage{}, err
 	}
+	filter.Limit = limit
 	var where []string
 	var args []any
 	if len(filter.ConversationIDs) > 0 {
@@ -233,9 +249,11 @@ type ConversationFilter struct {
 
 // ListConversations answers GET /conversations, most recently active first.
 func (s *Store) ListConversations(filter ConversationFilter) ([]Conversation, error) {
-	if filter.Limit <= 0 || filter.Limit > 5000 {
-		filter.Limit = 500
+	limit, err := pageLimit(filter.Limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
+	filter.Limit = limit
 	var where []string
 	var args []any
 	if filter.PersonID != "" {
@@ -380,9 +398,11 @@ type DayFilter struct {
 
 // ListConversationDays answers GET /conversation-days, in day order.
 func (s *Store) ListConversationDays(filter DayFilter) ([]ConversationDay, error) {
-	if filter.Limit <= 0 || filter.Limit > 10000 {
-		filter.Limit = 1000
+	limit, err := pageLimit(filter.Limit, 1000, 10000)
+	if err != nil {
+		return nil, err
 	}
+	filter.Limit = limit
 	var where []string
 	var args []any
 	if filter.ConversationID != "" {
@@ -448,11 +468,21 @@ func (s *Store) GetConversationDay(id string) (ConversationDayWithMessages, erro
 	if err != nil {
 		return ConversationDayWithMessages{}, err
 	}
-	page, err := s.ListMessages(MessageFilter{ConversationIDs: []string{day.ConversationID}, After: day.StartsAt, Before: day.EndsAt, Limit: 5000})
-	if err != nil {
-		return ConversationDayWithMessages{}, err
+	// Read every page: a day can hold more messages than one page carries.
+	var messages []Message
+	cursor := ""
+	for {
+		page, err := s.ListMessages(MessageFilter{ConversationIDs: []string{day.ConversationID}, After: day.StartsAt, Before: day.EndsAt, Limit: 5000, Cursor: cursor})
+		if err != nil {
+			return ConversationDayWithMessages{}, err
+		}
+		messages = append(messages, page.Messages...)
+		if page.Next == "" {
+			break
+		}
+		cursor = page.Next
 	}
-	return ConversationDayWithMessages{ConversationDay: day, Conversation: conversation, Messages: page.Messages}, nil
+	return ConversationDayWithMessages{ConversationDay: day, Conversation: conversation, Messages: messages}, nil
 }
 
 // involvedGroupDays maps every group conversation to the local days, in
@@ -741,8 +771,9 @@ func scanSuperseded(row interface{ Scan(...any) error }) (SupersededMessage, err
 // ListSupersededMessages answers GET /superseded-messages, newest retirement
 // first; supersededBy narrows it to the rows one message replaced.
 func (s *Store) ListSupersededMessages(supersededBy string, limit int) ([]SupersededMessage, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	limit, err := pageLimit(limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
 	query := `SELECT ` + supersededColumns + ` FROM superseded_messages`
 	var args []any

@@ -123,8 +123,9 @@ const mergeColumns = `conversation_id, source, source_ref, merged_into, rule, im
 // ListConversationMerges answers GET /conversation-merges, newest first;
 // mergedInto narrows it to the conversations merged into one.
 func (s *Store) ListConversationMerges(mergedInto string, limit int) ([]ConversationMerge, error) {
-	if limit <= 0 || limit > 5000 {
-		limit = 500
+	limit, err := pageLimit(limit, 500, 5000)
+	if err != nil {
+		return nil, err
 	}
 	query := `SELECT ` + mergeColumns + ` FROM conversation_merges`
 	var args []any
